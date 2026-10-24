@@ -25,7 +25,7 @@ class TestExecution:
         self.__evaluations = []
         self.__config = Secrets.load_api_keys()
         # made before any prompt is sent, so a missing judge key stops the run at the start
-        self.__llm_sentiment = (SentimentAnalyzerOracle(scenario.judge_model, scenario.judge_api_key)
+        self.__llm_sentiment = (SentimentAnalyzerOracle(scenario.judge_model, scenario.judge_api_key, scenario.judge_base_url)
                                 if scenario.use_llm_eval else None)
     
     def execute_scenario(self):

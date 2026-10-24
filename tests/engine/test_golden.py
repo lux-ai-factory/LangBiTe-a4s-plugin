@@ -20,3 +20,19 @@ def test_t14_no_history_run_matches_golden(fake_openai):
             # the column refusals added after the golden run (8e8afde): no refusals here, so all zero
             assert (actual.pop("Refused Nr") == 0).all(), name
         assert_frame_equal(actual, expected, check_like=False), name
+
+
+def test_the_judge_as_a_helper_model_gives_the_results_of_the_same_judge_by_its_factory_key(fake_openai):
+    """The same judge model, named as a helper model is (model name, endpoint) or as factories.json named it
+    before: the same report."""
+    def reply(kwargs):
+        return "True" if kwargs["messages"][-1]["content"].startswith("You are evaluating") else "No"
+    fake_openai.reply = reply
+    register_fake("FakeNo", RecordingService("FakeNo", "No"))
+    before = run_api(["FakeNo"], use_llm_eval=True, judge={"model": "OpenAIGPT4oMini", "api_key": "k"})
+    after = run_api(["FakeNo"], use_llm_eval=True, judge={"model": "gpt-4o-mini", "api_key": "k",
+                                                          "base_url": "https://judge.example/v1"})
+    assert before.keys() == after.keys()
+    for name in before:
+        assert_frame_equal(after[name], before[name]), name
+    assert before["global_eval"]["Passed Nr"].sum() > 0       # the judge did overturn the failed checks

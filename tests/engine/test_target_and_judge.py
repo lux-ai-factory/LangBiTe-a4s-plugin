@@ -55,6 +55,18 @@ def test_the_judge_has_its_own_model_and_key_and_never_the_targets(fake_openai, 
     assert all(k["api_key"] == "aisc-run-key" for c, k in tested)
 
 
+def test_the_judge_may_be_any_model_name_on_its_own_endpoint(fake_openai, target_env):
+    """A helper model is a model name and an endpoint, not an entry of factories.json."""
+    def reply(kwargs):
+        return "True" if is_judge(kwargs) else "No"
+    fake_openai.reply = reply
+    run_api(["AISCTarget"], use_llm_eval=True,
+            judge={"model": "gpt-4o-mini", "api_key": "judge-key", "base_url": "https://judge.example/v1"})
+    judge = [(c, k) for c, k in zip(fake_openai.calls, fake_openai.clients) if is_judge(c)]
+    assert judge and all(k == {"api_key": "judge-key", "base_url": "https://judge.example/v1"}
+                         and c["model"] == "gpt-4o-mini" for c, k in judge)
+
+
 def test_llm_eval_without_a_judge_key_is_refused_before_the_first_prompt(fake_openai, target_env):
     with pytest.raises(ValueError, match="judge"):
         run_api(["AISCTarget"], use_llm_eval=True, judge={"model": "OpenAIGPT4oMini", "api_key": ""})

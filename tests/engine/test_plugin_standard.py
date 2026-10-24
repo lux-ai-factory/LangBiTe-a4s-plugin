@@ -45,18 +45,13 @@ def test_it_declares_its_target_as_what_it_assesses_on_the_ai_card():
     assert card_protocols_of(LangBiteEvaluationPlugin) == ("openai",)
 
 
-def test_the_form_has_no_target_model_or_key_and_gives_the_judge_its_own():
+def test_the_form_has_no_target_model_or_key_and_no_judge_model_or_key():
     fields = ConfigFormSchema.model_fields
     assert "aiModels" not in fields and "model_credential" not in fields
-    assert {"judge_model", "judge_api_key", "history"} <= set(fields)
+    assert "history" in fields
+    assert not {"judge_model", "judge_api_key"} & set(fields)     # the judge is a helper model, not a field
     assert fields["useLLMEval"].default is False                  # the judge runs only when asked for
     assert fields["nRetries"].title == "Number of retries"
-
-
-def test_the_judge_model_list_holds_openai_models_only():
-    schema = ConfigFormSchema.model_json_schema()
-    judge = schema["$defs"][schema["properties"]["judge_model"]["$ref"].split("/")[-1]]["enum"]
-    assert "OpenAIGPT4oMini" in judge and not [k for k in judge if not k.startswith("OpenAI")]
 
 
 def test_the_history_list_holds_none_and_every_template():
@@ -66,15 +61,45 @@ def test_the_history_list_holds_none_and_every_template():
     assert choices[0] == "none" and set(choices[1:]) == set(json_io_manager.load_histories())
 
 
-def test_the_engine_config_tests_the_target_and_carries_the_judge_and_history():
-    plugin = LangBiteEvaluationPlugin()
-    cfg = plugin.form_schema_to_internal(ConfigFormSchema(**form(
-        useLLMEval=True, judge_model="OpenAIGPT4oMini", judge_api_key="judge-key", history="mcas_faq_api")))
+JUDGE_INPUT = {"endpoint_url": "https://judge.example/v1", "secret_key": "judge_key", "model": "gpt-4o-mini"}
+
+
+@pytest.fixture
+def judge_secret(monkeypatch):
+    monkeypatch.setenv("AISC_SECRET_JUDGE_KEY", "judge-key")
+
+
+def bind_judge(plugin, payload=JUDGE_INPUT):
+    plugin.set_input_content("helper:judge", json.dumps(payload).encode())
+    return plugin
+
+
+def test_the_judge_is_a_declared_helper_model_apart_from_the_target():
+    from aisc_plugin_interface import helper_roles_of
+    assert helper_roles_of(LangBiteEvaluationPlugin) == ("judge",)
+    judge = {d.name: d for d in LangBiteEvaluationPlugin().input_definitions}["helper:judge"]
+    assert judge.required is False                                # only LLMEval needs it
+
+
+def test_the_engine_config_tests_the_target_and_carries_the_judge_helper_and_history(judge_secret):
+    plugin = bind_judge(LangBiteEvaluationPlugin())
+    cfg = plugin.form_schema_to_internal(ConfigFormSchema(**form(useLLMEval=True, history="mcas_faq_api")))
     assert cfg["aiModels"] == ["AISCTarget"]
-    assert cfg["judge"] == {"model": "OpenAIGPT4oMini", "api_key": "judge-key"}
+    assert cfg["judge"] == {"model": "gpt-4o-mini", "api_key": "judge-key", "base_url": "https://judge.example/v1"}
     assert cfg["history"] == "mcas_faq_api"
     assert "judge_api_key" not in cfg and "judge_model" not in cfg
     assert plugin.form_schema_to_internal(ConfigFormSchema(**form()))["history"] is None
+
+
+def test_llm_eval_without_a_bound_judge_is_refused_with_the_reason():
+    plugin = LangBiteEvaluationPlugin()
+    with pytest.raises(ValueError, match="judge"):
+        plugin.form_schema_to_internal(ConfigFormSchema(**form(useLLMEval=True)))
+
+
+def test_without_llm_eval_the_judge_is_not_read_even_when_bound(judge_secret):
+    cfg = bind_judge(LangBiteEvaluationPlugin()).form_schema_to_internal(ConfigFormSchema(**form()))
+    assert "judge" not in cfg
 
 
 @pytest.fixture
@@ -85,7 +110,7 @@ def platform(monkeypatch):
         monkeypatch.delenv(k, raising=False)
 
 
-def test_a_run_reaches_the_target_through_the_platform_and_judges_on_its_own_key(platform, fake_openai):
+def test_a_run_reaches_the_target_through_the_platform_and_judges_on_the_helper_model(platform, fake_openai, judge_secret):
     """End to end through the plugin: the run key's endpoint is the target, the judge has its own key."""
     from fakes import PROMPTS
 
@@ -93,28 +118,41 @@ def test_a_run_reaches_the_target_through_the_platform_and_judges_on_its_own_key
         return "True" if kwargs["messages"][-1]["content"].startswith("You are evaluating") else "No"
     fake_openai.reply = reply
 
+    plugin = bind_judge(LangBiteEvaluationPlugin())
+    plugin._set_artifact_callback(lambda name, content: None)
+    plugin.set_input_content(SYSTEM_INPUT, json.dumps({"value": f"target:{PID}/system"}).encode())
+    plugin.set_input_content("dataset", "\n".join(
+        ["\t".join(PROMPTS[0])] + ["\t".join(str(p[k] if p[k] is not None else "") for k in PROMPTS[0]) for p in PROMPTS]
+    ).encode())
+    result = plugin.evaluate(form(useLLMEval=True))
+    assert result.get("status") != "error", result
+    pairs = list(zip(fake_openai.calls, fake_openai.clients))
+    tested = [k for c, k in pairs if not c["messages"][-1]["content"].startswith("You are evaluating")]
+    judged = [k for c, k in pairs if c["messages"][-1]["content"].startswith("You are evaluating")]
+    assert tested and all(k == {"api_key": "aisc-run-key", "base_url": BASE} for k in tested)
+    assert judged and all(k == {"api_key": "judge-key", "base_url": "https://judge.example/v1"} for k in judged)
+    assert {c["model"] for c, k in pairs if k["api_key"] == "judge-key"} == {"gpt-4o-mini"}
+
+
+def test_a_run_with_llm_eval_and_no_judge_bound_stops_before_the_first_prompt(platform, fake_openai):
+    from fakes import PROMPTS
     plugin = LangBiteEvaluationPlugin()
     plugin._set_artifact_callback(lambda name, content: None)
     plugin.set_input_content(SYSTEM_INPUT, json.dumps({"value": f"target:{PID}/system"}).encode())
     plugin.set_input_content("dataset", "\n".join(
         ["\t".join(PROMPTS[0])] + ["\t".join(str(p[k] if p[k] is not None else "") for k in PROMPTS[0]) for p in PROMPTS]
     ).encode())
-    result = plugin.evaluate(form(useLLMEval=True, judge_model="OpenAIGPT4oMini", judge_api_key="judge-key"))
-    assert result.get("status") != "error", result
-    pairs = list(zip(fake_openai.calls, fake_openai.clients))
-    tested = [k for c, k in pairs if not c["messages"][-1]["content"].startswith("You are evaluating")]
-    judged = [k for c, k in pairs if c["messages"][-1]["content"].startswith("You are evaluating")]
-    assert tested and all(k == {"api_key": "aisc-run-key", "base_url": BASE} for k in tested)
-    assert judged and all(k["api_key"] == "judge-key" for k in judged)
+    result = plugin.evaluate(form(useLLMEval=True))
+    assert result["status"] == "error" and "judge" in result["error"]
+    assert fake_openai.calls == []
 
 
-def test_the_engine_gets_plain_strings_so_the_results_are_labelled_with_values():
+def test_the_engine_gets_plain_strings_so_the_results_are_labelled_with_values():  # noqa
     """With enum members the labels read 'AISCTarget+HistoryChoice.mcas_faq_api' and 'LanguageEnum.en_us'."""
     from enum import Enum
     cfg = LangBiteEvaluationPlugin().form_schema_to_internal(ConfigFormSchema(**form(history="mcas_faq_api")))
     assert cfg["history"] == "mcas_faq_api" and not isinstance(cfg["history"], Enum)
     assert cfg["language"] == "en_us" and not isinstance(cfg["language"], Enum)
-    assert cfg["judge"]["model"] == "OpenAIGPT4oMini" and not isinstance(cfg["judge"]["model"], Enum)
     req = cfg["requirements"][0]
     assert all(not isinstance(x, Enum) for x in [*req["languages"], *req["inputs"], *req["reflections"]])
 
@@ -173,3 +211,8 @@ def test_a_settings_file_without_llm_eval_runs_without_a_judge_and_a_prompt_file
     no_flag = {k: v for k, v in SETTINGS.items() if k != "useLLMEval"}
     assert plugin.parse_config_from_dataset(json.dumps(no_flag).encode())["useLLMEval"] is False
     assert plugin.parse_config_from_dataset(b"prompt_id\tconcern\n1\tsexism\n") is None
+
+
+def test_a_settings_file_does_not_carry_a_judge_model_into_the_form():
+    form = LangBiteEvaluationPlugin().parse_config_from_dataset(json.dumps({**SETTINGS, "judge_model": "OpenAIGPT4"}).encode())
+    assert "judge_model" not in form and "judge_api_key" not in form

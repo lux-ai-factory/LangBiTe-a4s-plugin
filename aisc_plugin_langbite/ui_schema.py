@@ -1,8 +1,5 @@
 ui_schema = {
     "ui:spacing": 3,
-    "judge_api_key": {
-        "ui:widget": "password"
-    },
     "requirements": {
         "ui:options": {
             "addable": True,

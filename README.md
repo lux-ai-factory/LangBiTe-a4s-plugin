@@ -12,9 +12,10 @@
 >   Manage, Targets and endpoints. The platform points LangBiTe's `AISCTarget` model at it for the run
 >   (`AISC_TARGET_BASE_URL`, `AISC_TARGET_API_KEY`, `AISC_TARGET_MODEL`); the form has no model or key
 >   for it. A target without an endpoint is refused before the run starts.
-> - **The judge (Use LLMEval) is a tool setting**: its own model (an OpenAI model of `factories.json`) and
->   its own key in the form, on its own client. It is off by default; with it on and no key the run is
->   refused at the start. Its verdict is read as True or False, never evaluated.
+> - **The judge (Use LLMEval) is a helper model**: declared with `@helper_model("judge")`, bound apart from the
+>   target when the evaluation is set up (endpoint, model, and the project secret that holds its key); the form
+>   has no judge model or key field. It is off by default; with it on and no judge bound the run is refused at
+>   the start. It never reads `AISC_TARGET_*`. Its verdict is read as True or False, never evaluated.
 > - **Conversation history**: one of `langbite/resources/histories.json` sent before every test prompt,
 >   or none. For a target with its own system prompt (MCAS-lite `/chat`) choose a `*_api` history.
 > - **Settings from a file**: upload a LangBiTe settings file (LangBiTe's config JSON: `nTemplates`,

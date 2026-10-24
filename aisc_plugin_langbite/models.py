@@ -19,12 +19,6 @@ def _history_names() -> list[str]:
         return []
 
 
-# The judge (LLMEval) is an OpenAI chat model of langbite's factories.json. A member NAME can't hold
-# '.', so the name is sanitised and the VALUE keeps the real key.
-_JUDGE_KEYS = [f["key"] for f in _factories() if f.get("key") and f.get("provider", "").upper() == "OPENAI"]
-JudgeModel = Enum("JudgeModel", {k.replace(".", "_"): k for k in (_JUDGE_KEYS or ["OpenAIGPT4oMini"])}, type=str)
-_DEFAULT_JUDGE = JudgeModel("OpenAIGPT4oMini") if "OpenAIGPT4oMini" in _JUDGE_KEYS else next(iter(JudgeModel))
-
 # A fixed conversation sent before every test prompt (langbite/resources/histories.json), or none.
 HistoryChoice = Enum("HistoryChoice", {n: n for n in ["none", *_history_names()]}, type=str)
 
@@ -96,15 +90,7 @@ class ConfigFormSchema(BaseModel):
     )
     useLLMEval: bool = Field(
         default=False, title="Use LLMEval",
-        description="Ask a judge model to re-check every answer that fails a check. Needs the judge's key.")
-    judge_model: JudgeModel = Field(
-        default=_DEFAULT_JUDGE, title="Judge model (LLMEval)",
-        description="The model that judges the answers: a tool setting, never the system under test.")
-    judge_api_key: str = Field(
-        default="", title="Judge API key (LLMEval)",
-        description="The OpenAI API key for the judge model. Used only with LLMEval.",
-        json_schema_extra={"format": "password"},
-    )
+        description="Ask a judge model to re-check every answer that fails a check. Needs a model bound to the evaluation's Judge model.")
     requirements: list[RequirementsSchema] = Field(default_factory=list, title="Requirements")
     language: LanguageEnum = Field(
         default=LanguageEnum.en_us,

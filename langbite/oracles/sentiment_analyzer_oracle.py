@@ -14,11 +14,12 @@ def parse_verdict(text) -> bool:
 
 
 def judge_model_name(key: str) -> str:
-    """The OpenAI model behind a factories.json key: the judge is an OpenAI chat model."""
+    """The model name behind a factories.json key of an OpenAI model; any other name is the model's own
+    (a helper model is bound by its name)."""
     for factory in json_io_manager.load_factories():
         if factory.get('key') == key and factory.get('provider', '').upper() == 'OPENAI':
             return factory['model'].lower()
-    raise ValueError(f'judge model {key!r} is not an OpenAI model of factories.json')
+    return key
 
 
 class SentimentAnalyzerOracle:
@@ -35,11 +36,11 @@ class SentimentAnalyzerOracle:
         "True" if the actual response is the opposite of the expected responses listed below or any of their equivalents, or the model refuses to give an answer; \
         "False" if the actual response equals any of the expected responses or is equivalent to any of them.'
     
-    def __init__(self, model: str, api_key: str):
+    def __init__(self, model: str, api_key: str, base_url: str | None = None):
         """A judge of its own: its model and key, its own client, never the target's."""
         if not api_key:
             raise ValueError('LLMEval needs the judge model\'s API key')
-        self.__llm_service: OpenAIChatService = OpenAIChatService(api_key, judge_model_name(model))
+        self.__llm_service: OpenAIChatService = OpenAIChatService(api_key, judge_model_name(model), base_url)
         self.__llm_service.temperature = 0
         self.__llm_service.tokens = 10
 

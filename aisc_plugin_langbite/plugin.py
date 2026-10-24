@@ -14,6 +14,7 @@ from aisc_plugin_interface import (
     TaskProgress,
     assesses,
     evaluation_input,
+    helper_model,
     metric,
     system_under_test_access,
 )
@@ -63,8 +64,9 @@ def clip(text: str | None, limit: int = DESCRIPTION_MAX) -> str | None:
 
 
 # The model under test is the evaluation's target, reached through its endpoint in Manage: the platform
-# sets AISC_TARGET_* for the run, which langbite's AISCTarget model reads. The judge keeps its own
-# fields in the form (judge_model, judge_api_key), so it is never pointed at the target.
+# sets AISC_TARGET_* for the run, which langbite's AISCTarget model reads. The judge (LLMEval) is a helper
+# model of its own, bound apart from the target: its endpoint, model and key never come from AISC_TARGET_*.
+@helper_model("judge", "Judge model (LLMEval)")
 @assesses(card=system_under_test_access(
     ("openai",), env={"AISC_TARGET_BASE_URL": "base_url", "AISC_TARGET_API_KEY": "api_key",
                       "AISC_TARGET_MODEL": "model"}))
@@ -97,8 +99,8 @@ class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
             return None
         if not isinstance(raw, dict) or not isinstance(raw.get("requirements"), list):
             return None
-        form = {k: raw[k] for k in ("nTemplates", "nRetries", "temperature", "tokens", "history", "language",
-                                    "judge_model") if k in raw}
+        form = {k: raw[k] for k in ("nTemplates", "nRetries", "temperature", "tokens", "history", "language")
+                if k in raw}
         form["useLLMEval"] = bool(raw.get("useLLMEval", False))
         requirements = []
         for req in raw["requirements"]:
@@ -107,13 +109,17 @@ class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
                 communities = [{"language": lang, "entries": list(entries)} for lang, entries in communities.items()]
             requirements.append({**{k: v for k, v in req.items() if k != "languages"}, "communities": communities})
         form["requirements"] = requirements
-        return ConfigFormSchema(**form).model_dump(mode="json", exclude={"judge_api_key"})
+        return ConfigFormSchema(**form).model_dump(mode="json")
 
     def form_schema_to_internal(self, config_form_data: ConfigFormSchema) -> dict:
         # mode="json": plain values for langbite (enum members would label results "LanguageEnum.en_us")
         config_data = config_form_data.model_dump(mode="json")
         config_data["aiModels"] = ["AISCTarget"]
-        config_data["judge"] = {"model": config_data.pop("judge_model"), "api_key": config_data.pop("judge_api_key")}
+        if config_data["useLLMEval"]:
+            judge = self.helper("judge")
+            if judge is None:
+                raise ValueError("LLMEval needs a judge model: bind one to the evaluation's Judge model")
+            config_data["judge"] = {"model": judge.model, "api_key": judge.api_key, "base_url": judge.endpoint_url}
         history = config_data.pop("history")
         config_data["history"] = None if history in (None, "none") else history
         for requirement in config_data["requirements"]:

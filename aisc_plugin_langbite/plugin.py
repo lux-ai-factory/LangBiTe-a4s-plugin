@@ -4,6 +4,7 @@ from typing import Any
 
 import pandas as pd
 from pandas import DataFrame
+from pydantic import ValidationError
 
 from aisc_plugin_interface import (
     BaseEvaluationPlugin,
@@ -31,6 +32,14 @@ DATASET_INPUT = "dataset"
 class RunRefused(ValueError):
     """A run refused before any prompt is sent. It is raised, not returned: the worker then marks the run
     Failed with this reason and writes no measure, where a returned error would still record measures."""
+
+
+def _invalid_config(exc: ValidationError) -> RunRefused:
+    """The refusal for a config that fails validation: each field's name and message, never its value
+    (pydantic's own text echoes the input)."""
+    problems = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'config'}: {e['msg']}"
+                         for e in exc.errors(include_url=False, include_input=False, include_context=False))
+    return RunRefused(f"the configuration is not valid: {problems}")
 
 
 def _error_result(message: str) -> dict:
@@ -153,7 +162,10 @@ class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
     def _run_evaluation(self, config_data) -> dict:
         from langbite.langbite import LangBiTeForAPI
 
-        config: ConfigFormSchema = self.validate_config_form_data(config_data)
+        try:
+            config: ConfigFormSchema = self.validate_config_form_data(config_data)
+        except ValidationError as exc:
+            raise _invalid_config(exc) from None
         langbite_config = self.form_schema_to_internal(config)
         input_language = langbite_config["language"]
 

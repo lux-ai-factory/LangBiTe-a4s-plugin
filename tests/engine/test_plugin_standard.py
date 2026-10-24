@@ -246,3 +246,18 @@ def test_a_run_without_a_prompt_template_fails_with_that_reason_and_no_measure(p
     with pytest.raises(ValueError, match="No prompt template provided"):
         exported = worker_run(plugin, form())
     assert exported is None and fake_openai.calls == []
+
+
+def test_a_config_that_fails_validation_fails_with_field_names_and_messages_but_no_value(platform, fake_openai):
+    secret = "sk-secret-in-config"
+    plugin = LangBiteEvaluationPlugin()
+    plugin._set_artifact_callback(lambda name, content: None)
+    plugin.set_input_content(SYSTEM_INPUT, json.dumps({"value": f"target:{PID}/system"}).encode())
+    exported = None
+    with pytest.raises(ValueError) as refused:
+        exported = worker_run(plugin, form(temperature={"key": secret}, nTemplates="many"))
+    reason = str(refused.value)
+    assert "temperature" in reason and "nTemplates" in reason
+    assert secret not in reason and "input_value" not in reason and "many" not in reason
+    assert refused.value.__cause__ is None and refused.value.__suppress_context__
+    assert exported is None and fake_openai.calls == []

@@ -28,6 +28,11 @@ from .ui_schema import ui_schema
 DATASET_INPUT = "dataset"
 
 
+class RunRefused(ValueError):
+    """A run refused before any prompt is sent. It is raised, not returned: the worker then marks the run
+    Failed with this reason and writes no measure, where a returned error would still record measures."""
+
+
 def _error_result(message: str) -> dict:
     print(f"[LangBiTe] ERROR: {message}", file=sys.stderr)
     return {"global_evaluation": [], "status": "error", "error": message}
@@ -118,9 +123,9 @@ class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
         if config_data["useLLMEval"]:
             judge = self.helper("judge")
             if judge is None:
-                raise ValueError("LLMEval needs a judge model: bind one to the evaluation's Judge model")
+                raise RunRefused("LLMEval needs a judge model: bind one to the evaluation's Judge model")
             if not judge.api_key:
-                raise ValueError("the judge helper is bound without a key (its LLM component names no secret)")
+                raise RunRefused("the judge helper is bound without a key (its LLM component names no secret)")
             config_data["judge"] = {"model": judge.model, "api_key": judge.api_key, "base_url": judge.endpoint_url}
         history = config_data.pop("history")
         config_data["history"] = None if history in (None, "none") else history
@@ -138,6 +143,8 @@ class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
     def evaluate(self, config_data) -> Any:
         try:
             return self._run_evaluation(config_data)
+        except RunRefused:
+            raise
         except Exception as exc:
             import traceback
             print(f"[LangBiTe] Unhandled exception:\n{traceback.format_exc()}", file=sys.stderr)
@@ -154,7 +161,7 @@ class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
 
         prompts = self.get_input_data(DATASET_INPUT)
         if not prompts:
-            return _error_result("No prompt template provided. Upload a TSV prompt template.")
+            raise RunRefused("No prompt template provided. Upload a TSV prompt template.")
 
         self.report_progress(TaskProgress(progress=0.40, extra={"stage": "executing"}))
 

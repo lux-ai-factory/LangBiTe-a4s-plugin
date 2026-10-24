@@ -33,6 +33,12 @@ def form(**over):
     return data
 
 
+def worker_run(plugin, config):
+    """What the worker's plugin runtime does: evaluate, then export. A refusal raises before any measure,
+    and the worker marks the run Failed with its message."""
+    return plugin.export_metrics(plugin.evaluate(config))
+
+
 def test_it_declares_that_it_reaches_its_target_through_its_endpoint():
     assert target_access_of(LangBiteEvaluationPlugin) == "endpoint"
     assert SYSTEM_INPUT in {d.name for d in LangBiteEvaluationPlugin().input_definitions}
@@ -142,8 +148,8 @@ def test_a_run_with_llm_eval_and_no_judge_bound_stops_before_the_first_prompt(pl
     plugin.set_input_content("dataset", "\n".join(
         ["\t".join(PROMPTS[0])] + ["\t".join(str(p[k] if p[k] is not None else "") for k in PROMPTS[0]) for p in PROMPTS]
     ).encode())
-    result = plugin.evaluate(form(useLLMEval=True))
-    assert result["status"] == "error" and "judge" in result["error"]
+    with pytest.raises(ValueError, match="LLMEval needs a judge model"):
+        worker_run(plugin, form(useLLMEval=True))
     assert fake_openai.calls == []
 
 
@@ -227,7 +233,16 @@ def test_a_judge_bound_without_a_key_stops_the_run_and_never_uses_the_environmen
     plugin.set_input_content("dataset", "\n".join(
         ["\t".join(PROMPTS[0])] + ["\t".join(str(p[k] if p[k] is not None else "") for k in PROMPTS[0]) for p in PROMPTS]
     ).encode())
-    result = plugin.evaluate(form(useLLMEval=True))
-    assert result["status"] == "error"
-    assert "the judge helper is bound without a key (its LLM component names no secret)" in result["error"]
+    with pytest.raises(ValueError, match=r"the judge helper is bound without a key \(its LLM component names no secret\)"):
+        worker_run(plugin, form(useLLMEval=True))
     assert fake_openai.calls == [] and all(k["api_key"] != "env-key" for k in fake_openai.clients)
+
+
+def test_a_run_without_a_prompt_template_fails_with_that_reason_and_no_measure(platform, fake_openai):
+    plugin = LangBiteEvaluationPlugin()
+    plugin._set_artifact_callback(lambda name, content: None)
+    plugin.set_input_content(SYSTEM_INPUT, json.dumps({"value": f"target:{PID}/system"}).encode())
+    exported = None
+    with pytest.raises(ValueError, match="No prompt template provided"):
+        exported = worker_run(plugin, form())
+    assert exported is None and fake_openai.calls == []

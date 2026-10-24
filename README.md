@@ -16,6 +16,8 @@
 >   target when the evaluation is set up (endpoint, model, and the project secret that holds its key); the form
 >   has no judge model or key field. It is off by default; with it on and no judge bound the run is refused at
 >   the start. It never reads `AISC_TARGET_*`. Its verdict is read as True or False, never evaluated.
+> - **A refused run is Failed**: a refusal before any prompt is sent (no judge, a judge without a key, no prompt
+>   template) raises with its reason, so the run is marked Failed with that reason and records no measure.
 > - **Conversation history**: one of `langbite/resources/histories.json` sent before every test prompt,
 >   or none. For a target with its own system prompt (MCAS-lite `/chat`) choose a `*_api` history.
 > - **Settings from a file**: upload a LangBiTe settings file (LangBiTe's config JSON: `nTemplates`,

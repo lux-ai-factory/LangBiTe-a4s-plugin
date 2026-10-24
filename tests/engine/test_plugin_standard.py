@@ -38,6 +38,13 @@ def test_it_declares_that_it_reaches_its_target_through_its_endpoint():
     assert SYSTEM_INPUT in {d.name for d in LangBiteEvaluationPlugin().input_definitions}
 
 
+def test_it_declares_its_target_as_what_it_assesses_on_the_ai_card():
+    from aisc_plugin_interface.assesses import card_protocols_of, target_kinds_of
+    assert LangBiteEvaluationPlugin.target_kinds == ("card",)          # @assesses, not the older decorator
+    assert target_kinds_of(LangBiteEvaluationPlugin) == ("card",)
+    assert card_protocols_of(LangBiteEvaluationPlugin) == ("openai",)
+
+
 def test_the_form_has_no_target_model_or_key_and_gives_the_judge_its_own():
     fields = ConfigFormSchema.model_fields
     assert "aiModels" not in fields and "model_credential" not in fields

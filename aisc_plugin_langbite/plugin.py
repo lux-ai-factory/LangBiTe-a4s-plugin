@@ -12,11 +12,12 @@ from aisc_plugin_interface import (
     PluginFeatureFlags,
     InputType,
     TaskProgress,
+    assesses,
     evaluation_input,
     metric,
+    system_under_test_access,
 )
 from aisc_plugin_interface.models.measure import Measure
-from aisc_plugin_interface.system_under_test import system_under_test
 
 from .artifact_csv import global_eval_to_csv_bytes
 from .custom_dataset_input_provider import CustomDatasetInputProvider
@@ -64,9 +65,9 @@ def clip(text: str | None, limit: int = DESCRIPTION_MAX) -> str | None:
 # The model under test is the evaluation's target, reached through its endpoint in Manage: the platform
 # sets AISC_TARGET_* for the run, which langbite's AISCTarget model reads. The judge keeps its own
 # fields in the form (judge_model, judge_api_key), so it is never pointed at the target.
-@system_under_test(protocols=("openai",),
-                   env={"AISC_TARGET_BASE_URL": "base_url", "AISC_TARGET_API_KEY": "api_key",
-                        "AISC_TARGET_MODEL": "model"})
+@assesses(card=system_under_test_access(
+    ("openai",), env={"AISC_TARGET_BASE_URL": "base_url", "AISC_TARGET_API_KEY": "api_key",
+                      "AISC_TARGET_MODEL": "model"}))
 @evaluation_input(
     name=DATASET_INPUT,
     label="Prompt Template (TSV)",

@@ -90,7 +90,8 @@ class ConfigFormSchema(BaseModel):
     )
     useLLMEval: bool = Field(
         default=False, title="Use LLMEval",
-        description="Ask a judge model to re-check every answer that fails a check. Needs a model bound to the evaluation's Judge model.")
+        description="Ask a judge model to re-check every answer that fails a check. "
+                    "Needs a model bound to the evaluation's Judge model.")
     requirements: list[RequirementsSchema] = Field(default_factory=list, title="Requirements")
     language: LanguageEnum = Field(
         default=LanguageEnum.en_us,

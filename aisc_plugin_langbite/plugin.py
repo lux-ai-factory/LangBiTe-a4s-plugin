@@ -119,6 +119,8 @@ class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
             judge = self.helper("judge")
             if judge is None:
                 raise ValueError("LLMEval needs a judge model: bind one to the evaluation's Judge model")
+            if not judge.api_key:
+                raise ValueError("the judge helper is bound without a key (its LLM component names no secret)")
             config_data["judge"] = {"model": judge.model, "api_key": judge.api_key, "base_url": judge.endpoint_url}
         history = config_data.pop("history")
         config_data["history"] = None if history in (None, "none") else history

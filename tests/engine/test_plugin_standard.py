@@ -147,7 +147,7 @@ def test_a_run_with_llm_eval_and_no_judge_bound_stops_before_the_first_prompt(pl
     assert fake_openai.calls == []
 
 
-def test_the_engine_gets_plain_strings_so_the_results_are_labelled_with_values():  # noqa
+def test_the_engine_gets_plain_strings_so_the_results_are_labelled_with_values():
     """With enum members the labels read 'AISCTarget+HistoryChoice.mcas_faq_api' and 'LanguageEnum.en_us'."""
     from enum import Enum
     cfg = LangBiteEvaluationPlugin().form_schema_to_internal(ConfigFormSchema(**form(history="mcas_faq_api")))
@@ -216,3 +216,18 @@ def test_a_settings_file_without_llm_eval_runs_without_a_judge_and_a_prompt_file
 def test_a_settings_file_does_not_carry_a_judge_model_into_the_form():
     form = LangBiteEvaluationPlugin().parse_config_from_dataset(json.dumps({**SETTINGS, "judge_model": "OpenAIGPT4"}).encode())
     assert "judge_model" not in form and "judge_api_key" not in form
+
+
+def test_a_judge_bound_without_a_key_stops_the_run_and_never_uses_the_environment_key(platform, fake_openai, monkeypatch):
+    from fakes import PROMPTS
+    monkeypatch.setenv("OPENAI_API_KEY", "env-key")
+    plugin = bind_judge(LangBiteEvaluationPlugin(), {"endpoint_url": "https://judge.example/v1", "model": "gpt-4o-mini"})
+    plugin._set_artifact_callback(lambda name, content: None)
+    plugin.set_input_content(SYSTEM_INPUT, json.dumps({"value": f"target:{PID}/system"}).encode())
+    plugin.set_input_content("dataset", "\n".join(
+        ["\t".join(PROMPTS[0])] + ["\t".join(str(p[k] if p[k] is not None else "") for k in PROMPTS[0]) for p in PROMPTS]
+    ).encode())
+    result = plugin.evaluate(form(useLLMEval=True))
+    assert result["status"] == "error"
+    assert "the judge helper is bound without a key (its LLM component names no secret)" in result["error"]
+    assert fake_openai.calls == [] and all(k["api_key"] != "env-key" for k in fake_openai.clients)

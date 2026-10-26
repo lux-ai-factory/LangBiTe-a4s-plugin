@@ -56,6 +56,13 @@ def plugin(prompts=PROMPTS):
     return p
 
 
+def uploaded_by_the_plugin(p) -> dict:
+    """Artifacts the plugin uploaded itself: the interface's own record of the connection it bound
+    (`connection-<name>.json`, written before the plugin's evaluate starts) is not a result."""
+    return {name: data for name, data in p.artifacts.items()
+            if not (name.startswith("connection-") and name.endswith(".json"))}
+
+
 def fail_on_marker(kwargs):
     if FAILING in kwargs["messages"][-1]["content"]:
         raise ConnectionError("502")
@@ -76,7 +83,8 @@ def test_a_target_that_fails_every_call_fails_the_run_and_uploads_nothing(platfo
     assert match, message
     assert int(match.group(1)) > 0
     assert exported is None
-    assert p.artifacts == {}
+    assert uploaded_by_the_plugin(p) == {}
+    assert "global_evaluation.csv" not in p.artifacts
 
 
 def test_a_requirement_whose_concern_matches_no_prompt_is_refused(platform, fake_openai):
@@ -87,13 +95,13 @@ def test_a_requirement_whose_concern_matches_no_prompt_is_refused(platform, fake
     assert str(refused.value).startswith("No prompts matched the configuration")
 
 
-def test_an_unexpected_exception_fails_the_run_with_its_type_only(monkeypatch, capsys):
+def test_an_unexpected_exception_fails_the_run_with_its_type_only(platform, fake_openai, monkeypatch, capsys):
     def boom(self, config_data):
         raise RuntimeError("boom sk-abcdefghijklmnopqrstuvwx")
 
     monkeypatch.setattr(LangBiteEvaluationPlugin, "_run_evaluation", boom)
     with pytest.raises(run_failed()) as failed:
-        LangBiteEvaluationPlugin().evaluate(form())
+        plugin().evaluate(form())
     assert str(failed.value) == "the run failed: RuntimeError"
     assert failed.value.__cause__ is None and failed.value.__suppress_context__
     printed = capsys.readouterr()
@@ -140,7 +148,8 @@ def test_two_errored_cases_of_ten_fail_the_run(platform, fake_openai):
     with pytest.raises(run_failed()) as failed:
         worker_run(p, form(nRetries=1))
     assert str(failed.value).endswith("the run is not scored")
-    assert p.artifacts == {}
+    assert uploaded_by_the_plugin(p) == {}
+    assert "global_evaluation.csv" not in p.artifacts
 
 
 def test_a_run_with_no_errored_case_counts_none_unanswered(platform, fake_openai):

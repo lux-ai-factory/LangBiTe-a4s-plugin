@@ -33,7 +33,7 @@ requires-dist = [
 
 [[package]]
 name = "aisc-plugin-langbite"
-version = "0.2.10"
+version = "0.2.11"
 source = { editable = "." }
 dependencies = [
     { name = "aisc-plugin-interface" },

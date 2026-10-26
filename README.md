@@ -35,8 +35,9 @@
 >   the AISC results dashboard on LangBiTe's tile: *Pass rate per concern*, then *Failed cases*.
 > - **Pass rate as a percent (0.2.7)**: *Pass rate per concern* declares `value_format="percent"`, so the
 >   dashboard and the report show 100% rather than 1. An interface without the field ignores it.
-> - **Tests**: `uv run --with pytest --with-editable <aisc>/shared/plugin-interface python -m pytest -q tests`
->   (the stack's plugin interface; PyPI's `aisc-plugin-interface` has no connector).
+> - **Tests**: `uv run --with pytest python -m pytest -q tests` (the lock takes interface 0.4.0 from `vendor/`;
+>   PyPI's `aisc-plugin-interface` 0.3.0 lacks it). Add `--with-editable <aisc>/shared/plugin-interface` only to
+>   test against an unreleased interface.
 >
 > **Everything below the line is the original, unmodified LangBiTe README.**
 

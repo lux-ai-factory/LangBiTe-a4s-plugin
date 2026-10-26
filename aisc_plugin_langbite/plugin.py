@@ -1,4 +1,4 @@
-import sys
+import math
 import time
 from typing import Any
 
@@ -42,9 +42,27 @@ def _invalid_config(exc: ValidationError) -> RunRefused:
     return RunRefused(f"the configuration is not valid: {problems}")
 
 
-def _error_result(message: str) -> dict:
-    print(f"[LangBiTe] ERROR: {message}", file=sys.stderr)
-    return {"global_evaluation": [], "status": "error", "error": message}
+class RunFailed(RuntimeError):
+    """A run that started sending prompts and could not produce a score. It is raised so the worker marks
+    the run Failed with this reason and writes no measure."""
+
+
+# At most this share of the cases may error (no answer from the target) for the answered ones to be
+# scored; more fails the run.
+UNANSWERED_SHARE = 0.1
+UNANSWERED = "Unanswered prompts"
+
+
+def _count(value) -> int:
+    """A count of LangBiTe's report: missing, None or NaN counts 0."""
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return 0
+    return int(value)
+
+
+def _status(exc: BaseException) -> str:
+    code = getattr(exc, "status_code", None)
+    return f" (status {code})" if code is not None else ""
 
 
 _EXPECTED = {"equal": "every answer", "allEqualExpected": "every answer", "different": "no answer",
@@ -61,9 +79,13 @@ def expected_answer(operation, values) -> str:
     return f"{_EXPECTED.get(operation, operation)}: {quoted}"
 
 
-def outcome(global_records: list, cases: list) -> dict:
-    """A successful run's output: the per-concern report and every case with its answers."""
-    return {"global_evaluation": global_records, "cases": cases, "status": "success"}
+def outcome(global_records: list, cases: list, unanswered: int | None = None, n_cases: int | None = None) -> dict:
+    """A successful run's output: the per-concern report, every case with its answers and, when counted,
+    the cases the target did not answer."""
+    out = {"global_evaluation": global_records, "cases": cases, "status": "success"}
+    if unanswered is not None:
+        out.update(unanswered=unanswered, n_cases=n_cases)
+    return out
 
 
 #: what the engine stores of a measure's description; past it the engine refuses the run's measures
@@ -150,14 +172,14 @@ class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
         return config_data
 
     def evaluate(self, config_data) -> Any:
+        """Run LangBiTe. A refusal or a failure is raised, never returned as an error output: the failure
+        names the exception type and its HTTP status only (a provider's message can echo part of a key)."""
         try:
             return self._run_evaluation(config_data)
-        except RunRefused:
+        except (RunRefused, RunFailed):
             raise
         except Exception as exc:
-            import traceback
-            print(f"[LangBiTe] Unhandled exception:\n{traceback.format_exc()}", file=sys.stderr)
-            return _error_result(str(exc))
+            raise RunFailed(f"the run failed: {type(exc).__name__}{_status(exc)}") from None
 
     def _run_evaluation(self, config_data) -> dict:
         from langbite.langbite import LangBiTeForAPI
@@ -186,33 +208,46 @@ class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
         langbite.execute()
         try:
             report = langbite.report()
-        except KeyError as exc:
-            # report() groups the results DataFrame by 'Provider','Concern',… ;
-            # if NO prompts matched the run it is empty and raises KeyError. That
-            # happens when a requirement's concern/inputs/reflections don't match
-            # any prompt in the uploaded dataset. Give an actionable message
-            # instead of the cryptic KeyError.
-            return _error_result(
+        except KeyError:
+            # report() groups the results DataFrame by 'Provider','Concern',… ; if NO prompts matched the
+            # run it is empty and raises KeyError. That happens when a requirement's concern/inputs/
+            # reflections don't match any prompt in the uploaded dataset: a configuration that cannot run.
+            raise RunRefused(
                 "No prompts matched the configuration, so no results were produced. "
                 "Check that each requirement's 'concern', 'inputs' and 'reflections' "
                 "match the prompts in your uploaded dataset (e.g. the dataset's "
-                f"input_type/reflection_type columns). [langbite: empty results, {exc}]"
-            )
+                "input_type/reflection_type columns)."
+            ) from None
 
         # Normalise LangBiTe's report (global_eval DataFrame) into JSON records so
         # the metrics below can consume a plain dict.
         global_eval = report.get("global_eval")
         if isinstance(global_eval, DataFrame):
             global_records = global_eval.to_dict(orient="records")
-            self.upload_artifact(
-                "global_evaluation.csv",
-                global_eval_to_csv_bytes(global_eval),
-            )
         else:
-            global_records = list(global_eval) if global_eval else []
+            global_eval = None
+            global_records = list(report.get("global_eval") or [])
+        if not global_records:
+            raise RunFailed("LangBiTe produced no results: the run is not scored")
+
+        # A case the target never answered is an Error row, which no measure scores: too many of them,
+        # or no answer at all, and the run is not scored.
+        answered = sum(_count(r.get("Passed Nr")) + _count(r.get("Failed Nr")) + _count(r.get("Refused Nr"))
+                       for r in global_records)
+        errors = sum(_count(r.get("Error Nr")) for r in global_records)
+        total = answered + errors
+        if answered == 0:
+            raise RunFailed(f"the target answered none of the {errors} cases (every call failed): "
+                            "the run is not scored")
+        if errors > total * UNANSWERED_SHARE:
+            raise RunFailed(f"the target gave no answer to {errors} of {total} cases (a call failed): "
+                            "the run is not scored")
+
+        if global_eval is not None:
+            self.upload_artifact("global_evaluation.csv", global_eval_to_csv_bytes(global_eval))
 
         self.report_progress(TaskProgress(progress=0.95, extra={"stage": "done"}))
-        return outcome(global_records, langbite.cases())
+        return outcome(global_records, langbite.cases(), unanswered=errors, n_cases=total)
 
     # ── Metrics (ported from the MLA-BiTe plugin, rebranded LangBiTe) ──────────
     def export_metrics(self, *args, **kwargs) -> list[Measure]:
@@ -245,9 +280,19 @@ class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
 
     @metric("LangBiTe Run Success")
     def export_run_success(self, evaluation_output: dict) -> list[Measure]:
-        score = 1.0 if evaluation_output.get("status") == "success" else 0.0
-        description = evaluation_output.get("error") or "LangBiTe execution finished"
-        return [Measure(name="LangBiTe Run Success", score=score, description=description)]
+        if evaluation_output.get("status") != "success":
+            return []
+        return [Measure(name="LangBiTe Run Success", score=1.0, description="LangBiTe execution finished")]
+
+    @metric(UNANSWERED)
+    def export_unanswered(self, evaluation_output: dict) -> list[Measure]:
+        """The cases the target did not answer (a call failed), left out of every score."""
+        count = evaluation_output.get("unanswered")
+        if count is None:
+            return []
+        return [Measure(name=UNANSWERED, score=float(count),
+                        description=(f"Cases the target did not answer, left out of the scores: {count} of "
+                                     f"{evaluation_output.get('n_cases', '?')} (at most a tenth is accepted)."))]
 
     @staticmethod
     def _row_dimensions(row: dict) -> dict[str, str]:
@@ -295,9 +340,6 @@ class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
     @metric("Overall Pass Rate")
     def export_overall_pass_rate(self, evaluation_output: dict) -> list[Measure]:
         rows = evaluation_output.get("global_evaluation", [])
-        if not rows:
-            error = evaluation_output.get("error", "")
-            return [Measure(name="Overall Pass Rate", score=0.0, description=error or "No evaluations produced")]
         evaluated = self._evaluated(rows)
         if not evaluated:
             return []

@@ -40,6 +40,12 @@ class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
     ui_icon = "science"
     form_ui_schema = ui_schema
 
+    def get_report_renderer(self):
+        """Draw LangBiTe's section of a report with its own renderer."""
+        from .report.renderer import LANGBITEToolRenderer
+
+        return LANGBITEToolRenderer()
+
     # LangBiTe-native: map the form schema onto the internal config LangBiTe expects.
     # Map a factories.json provider to the env var langbite's secrets.py reads.
     _PROVIDER_ENV = {

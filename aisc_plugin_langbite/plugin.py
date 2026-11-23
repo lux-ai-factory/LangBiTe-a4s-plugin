@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import time
@@ -16,7 +17,6 @@ from aisc_plugin_interface import (
 from aisc_plugin_interface.models.measure import Measure
 
 from .artifact_csv import global_eval_to_csv_bytes
-from .custom_dataset_input_provider import CustomDatasetInputProvider
 from .models import ConfigFormSchema, LanguageEnum
 from .ui_schema import ui_schema
 
@@ -39,8 +39,9 @@ def _error_result(message: str) -> dict:
 @evaluation_input(
     name=DATASET_INPUT,
     label="Prompt Template (TSV)",
-    input_provider_class=CustomDatasetInputProvider,
     input_type=InputType.DATASET,
+    accepts=["records"],
+    adapter="langbite-prompts",
     required=True,
 )
 class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
@@ -138,6 +139,9 @@ class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
         prompts = self.get_input_data(DATASET_INPUT)
         if not prompts:
             return _error_result("No prompt template provided. Upload a TSV prompt template.")
+        # The slot's data adapter hands us records (list[dict]); LangBiTe's API
+        # expects the prompt template as the JSON string of those records.
+        prompts = json.dumps(prompts)
 
         self.report_progress(TaskProgress(progress=0.40, extra={"stage": "executing"}))
 

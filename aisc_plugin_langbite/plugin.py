@@ -21,6 +21,7 @@ from .models import ConfigFormSchema, LanguageEnum
 from .ui_schema import ui_schema
 
 DATASET_INPUT = "dataset"
+TARGET_INPUT = "target"
 
 
 def _error_result(message: str) -> dict:
@@ -28,6 +29,13 @@ def _error_result(message: str) -> dict:
     return {"global_evaluation": [], "status": "error", "error": message}
 
 
+@evaluation_input(
+    name=TARGET_INPUT,
+    label="Target model",
+    input_type=InputType.LLM,
+    role="subject",
+    required=True,
+)
 @evaluation_input(
     name=DATASET_INPUT,
     label="Prompt Template (TSV)",
@@ -46,36 +54,39 @@ class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
 
         return LANGBITEToolRenderer()
 
-    # LangBiTe-native: map the form schema onto the internal config LangBiTe expects.
-    # Map a factories.json provider to the env var langbite's secrets.py reads.
-    _PROVIDER_ENV = {
-        "OPENAI": "API_KEY_OPENAI",
-        "HUGGINGFACE": "API_KEY_HUGGINGFACE",
-        "REPLICATE": "API_KEY_REPLICATE",
-        "OLLAMA": "OLLAMA_URL",
-    }
+    # ── The run door (ADR 0009, I2) ───────────────────────────────────────────
+    # The plugin never holds the assessed model's URL or key. The "target" slot
+    # hands it the door's loopback URL and the name of the run token; the token
+    # itself is read from the isolated plugin environment.
+    def _apply_door(self, llm, token: str | None) -> None:
+        """Point langbite's OpenAI provider at the run door.
 
-    def _apply_credential(self, model_key: str, credential: str) -> None:
-        """Inject the form's API key into the env for the selected model's
-        provider, so langbite works without any platform/env-file change. The
-        engine reads keys via os.environ in this same process."""
-        if not credential:
-            return
-        try:
-            from langbite.io_managers import json_io_manager
-            providers = {f.get("key"): (f.get("provider") or "") for f in json_io_manager.load_factories()}
-        except Exception:
-            providers = {}
-        env_name = self._PROVIDER_ENV.get(providers.get(model_key, "").upper())
-        if env_name:
-            os.environ[env_name] = credential
+        langbite's OpenAI service builds ``OpenAI(api_key=...)`` and the SDK reads
+        ``OPENAI_BASE_URL`` from the environment when no base URL is passed, while
+        the key comes from ``Secrets.load_api_keys()`` -> ``API_KEY_OPENAI``. Both
+        are read in this same process, so set them here.
+        """
+        os.environ["OPENAI_BASE_URL"] = llm.endpoint_url
+        if token:
+            os.environ["API_KEY_OPENAI"] = token
+
+    def _register_target_model(self, model: str) -> str:
+        """Register the run's assessed model as a langbite builder.
+
+        langbite selects a model by a key registered in its factory; the door
+        speaks ``openai-chat``, so the target is reached through langbite's OpenAI
+        provider. The model id is the key, so the report names the real model.
+        """
+        from langbite.llm_services import llm_factory
+        from langbite.llm_services.llm_openai_factory import OpenAIChatServiceBuilder
+
+        llm_factory.factory.register_builder(
+            model, OpenAIChatServiceBuilder(model.lower())
+        )
+        return model
 
     def form_schema_to_internal(self, config_form_data: ConfigFormSchema) -> dict:
         config_data = config_form_data.model_dump()
-        # The credential is injected via env (see _apply_credential); don't pass
-        # it into the langbite engine config or leak it into config snapshots.
-        config_data.pop("model_credential", None)
-        config_data["aiModels"] = [config_data["aiModels"]]
         for requirement in config_data["requirements"]:
             communities = {}
             languages = []
@@ -99,10 +110,27 @@ class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
         from langbite.langbite import LangBiTeForAPI
 
         config: ConfigFormSchema = self.validate_config_form_data(config_data)
-        # Make the form's API key available to the selected provider (no env-file
-        # or platform change needed).
-        self._apply_credential(config.aiModels.value, config.model_credential)
+
+        # ADR 0009: reach the assessed model through the run door. The "target"
+        # slot hands us the door URL (never the real target URL) and the name of
+        # the run token; the token itself is read from the isolated environment.
+        llm = self.get_llm_config(TARGET_INPUT)
+        if llm is None or not llm.endpoint_url:
+            return _error_result(
+                "No target model configured. Bind an LLM component to the 'target' input."
+            )
+        token = self.get_secret(llm.secret_key) if llm.secret_key else None
+        if not llm.model:
+            return _error_result(
+                "No model selected on the 'target' component. Choose a model for the target LLM."
+            )
+
+        # langbite reads the provider URL and key from the environment in-process.
+        self._apply_door(llm, token)
+        target_key = self._register_target_model(llm.model)
+
         langbite_config = self.form_schema_to_internal(config)
+        langbite_config["aiModels"] = [target_key]
         input_language = langbite_config["language"]
 
         self.report_progress(TaskProgress(progress=0.05, extra={"stage": "setup"}))

@@ -21,8 +21,7 @@ import pandas as pd
 # `langbite/__init__.py`, which imports the full plugin (and aisc_plugin_interface).
 _HELPER_PATH = (
     Path(__file__).resolve().parent.parent
-    / "langbite"
-    / "aisc_plugin"
+    / "aisc_plugin_langbite"
     / "artifact_csv.py"
 )
 _spec = importlib.util.spec_from_file_location("langbite_artifact_csv", _HELPER_PATH)

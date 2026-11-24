@@ -47,6 +47,41 @@ def _error_result(message: str) -> dict:
 class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
     plugin_name = "LangBiTe"
     ui_icon = "science"
+    description = """
+    Runs **LangBiTe**'s bias and ethics evaluation on a target model. For each
+    configured ethical requirement it generates prompts across languages, runs the
+    model, and applies an LLM-as-judge oracle to report per-requirement tolerance
+    pass rates.
+
+    ## What you need
+
+    | Input | Bind an AI component |
+    | --- | --- |
+    | **Target model** (`target`) | An **Endpoint** component: an **LLM** preset (protocol `openai-chat`, adapter `openai`) with the endpoint URL and a secret. The model is chosen at Start Evaluation (or the component's default). |
+    | **Prompt Template (TSV)** (`dataset`) | A **Dataset** component holding a LangBiTe prompt-template TSV (the `langbite-prompts` adapter parses it into records). Required. |
+
+    ## Set up
+
+    1. Under *Project settings → AI System*, add an **Endpoint** component with the **LLM** preset: set the URL and its secret. For a website-only system, use a **Custom endpoint** with the `website-chat` adapter (protocol `website`); the run door still presents `openai-chat` to the plugin.
+    2. Add a **Dataset** component holding the prompt-template TSV.
+    3. Under *Settings → Configuration data*, add the endpoint's secret if it is not already defined.
+    4. At *Start Evaluation*, pick the target component and the template dataset and choose the model.
+
+    ## Config
+
+    - **Number of templates** — prompt templates to sample per requirement.
+    - **Number of retries** — retries per prompt on failure.
+    - **Temperature** — sampling temperature for the target.
+    - **Number of tokens** — maximum tokens per model response.
+    - **Use LLMEval** — run the LLM-as-judge oracle on the model's responses.
+    - **Requirements** — the ethical requirements to test (name, rationale, concern, markup, communities, tolerance, delta, inputs, reflections).
+    - **Language to run** — the language the prompts are evaluated in.
+
+    ## Notes
+
+    - The prompt-template TSV must carry a `concern`, `input_type` and `reflection_type` that match each requirement, or the run produces no results.
+    - The target must be OpenAI-compatible; the door gives the plugin the door URL and a per-run token, never the target's URL or key.
+    """
     form_ui_schema = ui_schema
 
     def get_report_renderer(self):

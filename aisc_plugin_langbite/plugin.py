@@ -41,7 +41,7 @@ def _error_result(message: str) -> dict:
     label="Prompt Template (TSV)",
     input_type=InputType.DATASET,
     accepts=["records"],
-    adapter="langbite-prompts",
+    adapter="tsv",
     required=True,
 )
 class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
@@ -58,7 +58,7 @@ class LangBiteEvaluationPlugin(BaseEvaluationPlugin[ConfigFormSchema]):
     | Input | Bind an AI component |
     | --- | --- |
     | **Target model** (`target`) | An **Endpoint** component: an **LLM** preset (protocol `openai-chat`, adapter `openai`) with the endpoint URL and a secret. The model is chosen at Start Evaluation (or the component's default). |
-    | **Prompt Template (TSV)** (`dataset`) | A **Dataset** component holding a LangBiTe prompt-template TSV (the `langbite-prompts` adapter parses it into records). Required. |
+    | **Prompt Template (TSV)** (`dataset`) | A **Dataset** component holding a LangBiTe prompt-template TSV (the standard `tsv` adapter parses it into records). Required. |
 
     ## Set up
 
